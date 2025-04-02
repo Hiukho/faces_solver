@@ -524,8 +524,12 @@ def run():
     if request.is_json:
         data = request.get_json()
         curl_command = data.get('curl_command', '')
+        next_to_guess_delay = float(data.get('next_to_guess_delay', 0.5))
+        guess_to_next_delay = float(data.get('guess_to_next_delay', 0.5))
     else:
         curl_command = request.form.get('curl_command', '')
+        next_to_guess_delay = float(request.form.get('next_to_guess_delay', 0.5))
+        guess_to_next_delay = float(request.form.get('guess_to_next_delay', 0.5))
     
     if not curl_command:
         return jsonify({
@@ -561,8 +565,8 @@ def run():
         total_games = 10
     
     try:
-        # Exécuter la séquence optimisée de parties
-        result = run_optimized_sequence(headers, total_games)
+        # Exécuter la séquence optimisée de parties avec les délais configurés
+        result = run_optimized_sequence(headers, total_games, next_to_guess_delay, guess_to_next_delay)
         return jsonify(result)
     except Exception as e:
         logger.error(f"Erreur lors de l'exécution du jeu: {str(e)}")
@@ -740,7 +744,7 @@ def make_quick_guess(game_id, question, headers):
         logger.error(f"Erreur lors de la supposition rapide: {str(e)}")
         return None
 
-def mock_game(headers):
+def mock_game(headers, next_to_guess_delay=0.1, guess_to_next_delay=0.1):
     """Exécute une partie rapide pour déterminer le dernier question_id."""
     logs = []
     try:
@@ -791,8 +795,8 @@ def mock_game(headers):
             # Faire une supposition rapide
             make_quick_guess(game_id, question, headers)
             
-            # Petit délai pour éviter de surcharger l'API
-            time.sleep(0.1)
+            # Attendre le délai configuré entre guess et next
+            time.sleep(guess_to_next_delay)
         
         logs.append(f"Mock game: Terminé. Dernier ID de question: {last_question_id}")
         return last_question_id, logs
@@ -868,7 +872,7 @@ def precache_images_for_game(game_id, start_question_id, num_questions, headers,
     logs.append(f"Précalcul terminé: {successful_caches} images calculées, {known_names} noms connus")
     return cached_data, logs
 
-def run_single_game_with_precaching(headers, start_question_id, data):
+def run_single_game_with_precaching(headers, start_question_id, data, next_to_guess_delay=0.1, guess_to_next_delay=0.1):
     """Exécute une partie avec précalcul des hash au début."""
     logs = []
     game_stats = {
@@ -979,6 +983,9 @@ def run_single_game_with_precaching(headers, start_question_id, data):
                 suggestion_value = suggestion.get("value") if isinstance(suggestion, dict) else suggestion
                 logs.append(f"Utilisation de la première suggestion: {suggestion_value}")
             
+            # Attendre le délai configuré entre next et guess
+            time.sleep(next_to_guess_delay)
+            
             # Faire une supposition
             if suggestion_id is not None:
                 game_stats["total_guesses"] += 1
@@ -1032,8 +1039,8 @@ def run_single_game_with_precaching(headers, start_question_id, data):
             end_time = time.time()
             logs.append(f"Temps pour cette question: {(end_time - start_time):.2f} secondes")
             
-            # Petit délai pour éviter de surcharger l'API
-            time.sleep(0.1)
+            # Attendre le délai configuré entre guess et next
+            time.sleep(guess_to_next_delay)
         
         return game_stats
         
@@ -1042,7 +1049,7 @@ def run_single_game_with_precaching(headers, start_question_id, data):
         logs.append(f"Erreur: {str(e)}")
         return {"error": f"Erreur: {str(e)}", "logs": logs}
 
-def run_optimized_sequence(headers, total_games=10):
+def run_optimized_sequence(headers, total_games=10, next_to_guess_delay=0.1, guess_to_next_delay=0.1):
     """Exécute une séquence optimisée de parties avec précalcul des images."""
     logs = []
     try:
@@ -1067,12 +1074,14 @@ def run_optimized_sequence(headers, total_games=10):
             "best_game_score": 0,
             "best_game_index": -1,
             "all_game_scores": [],
+            "next_to_guess_delay": next_to_guess_delay,
+            "guess_to_next_delay": guess_to_next_delay,
             "logs": logs
         }
         
         # Exécuter un mock game pour déterminer le dernier question_id
         logs.append("Exécution d'un mock game pour déterminer les IDs de questions...")
-        last_question_id, mock_logs = mock_game(headers)
+        last_question_id, mock_logs = mock_game(headers, next_to_guess_delay, guess_to_next_delay)
         logs.extend(mock_logs)
         
         if not last_question_id:
@@ -1088,7 +1097,7 @@ def run_optimized_sequence(headers, total_games=10):
             logs.append(f"\n=== Partie {game_num + 1}/{total_games} ===")
             
             game_start_id = start_question_id + (game_num * 10)
-            game_result = run_single_game_with_precaching(headers, game_start_id, data)
+            game_result = run_single_game_with_precaching(headers, game_start_id, data, next_to_guess_delay, guess_to_next_delay)
             
             if "error" in game_result:
                 logs.append(f"Erreur lors de la partie {game_num + 1}: {game_result['error']}")
@@ -1134,6 +1143,7 @@ def run_optimized_sequence(headers, total_games=10):
         logs.append(f"Réponses correctes: {total_stats['correct_guesses']}/{total_stats['total_guesses']} ({total_stats['accuracy']})")
         logs.append(f"Parties terminées: {total_stats['games_completed']}/{total_stats['games_attempted']}")
         logs.append(f"Associations hash-nom en base: {total_stats['hash_name_count']}")
+        logs.append(f"Délais configurés: {next_to_guess_delay}s entre next et guess, {guess_to_next_delay}s entre guess et next")
         
         # Sauvegarder les données mises à jour
         save_data(data)
